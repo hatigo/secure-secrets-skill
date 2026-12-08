@@ -1,13 +1,19 @@
 ---
 name: secure-secrets
-description: Collect and use sensitive credentials (passwords, API keys, tokens, PINs, sudo passwords, login pairs) without exposing them in chat transcripts or terminal commands. Uses an ephemeral one-time localhost web form (works on Linux, macOS, and Windows) that saves secrets to a private temporary file and returns only the file path. Use whenever a task requires a secret that only the user has.
+description: Collect and use sensitive credentials (passwords, API keys, tokens, PINs, sudo passwords, login pairs) without exposing them in chat transcripts or terminal commands. Automatically picks the cleanest local prompt outside the agent context: floating terminal modal via tmux display-popup, native OS password dialog (Linux/macOS/Windows), or ephemeral one-time localhost web form. Saves secrets to a private temporary file and prints only the file path. Use whenever a task requires a secret that only the user has.
 ---
 
-# Secure Secrets (Ephemeral Localhost Web Collector)
+# Secure Secrets (Terminal Modal, Native Dialog & Ephemeral Web Collector)
 
 Use this skill whenever a task requires a password, API token, PIN, pairing code, `sudo` password, or login credentials that are not already configured in the environment.
 
-**Never ask the user to paste a secret into the chat.** Instead, invoke the bundled cross-platform script `scripts/request_secret.py` (resolved relative to this skill's directory), which opens a one-time localhost web form, writes the secret to a private temporary file (RAM-backed `/dev/shm` on Linux when available; `0600` on POSIX; user-only ACL via `icacls` on Windows), and prints **only the file path** to `stdout`.
+**Never ask the user to paste a secret into the chat.** Instead, invoke the bundled cross-platform script `scripts/request_secret.py` (resolved relative to this skill's directory). In default `--mode auto`, it selects the least intrusive secure UI available:
+
+1. **`tmux` (in-terminal floating modal):** when running inside `tmux`, opens `tmux display-popup` directly over the terminal with masked `*` input and an isolated TTY — no browser opens.
+2. **`dialog` (native OS password prompt):** outside `tmux` on a desktop, opens a minimal native password prompt (`zenity`/`kdialog` on Linux, `osascript` on macOS, PowerShell WinForms on Windows) — no browser opens.
+3. **`web` (ephemeral `127.0.0.1` one-time form):** fallback for headless/SSH sessions without `tmux` (or whenever `--mode web` is explicitly requested).
+
+It writes each secret to a private temporary file (RAM-backed `/dev/shm` on Linux when available; `0600` on POSIX; user-only ACL via `icacls` on Windows) and prints **only the file path** to `stdout`.
 
 ## Strict Security Rules
 
@@ -15,7 +21,7 @@ Use this skill whenever a task requires a password, API token, PIN, pairing code
 2. **Never inspect or print the secret file.** Never run `cat`, `head`, `tail`, `type`, `Get-Content`, `echo`, or file-reading tools on the returned path by itself.
 3. **Prefer `stdin` or file-path flags** over command substitution so the value stays out of process arguments (`ps` / command line).
 4. **Always clean up immediately after use** using `--cleanup <path>` (use `trap` in Bash/Zsh or `try / finally` in PowerShell). Files also auto-expire after `--ttl` seconds (default `900s`).
-5. **Never pass a secret from an old thread** or copy it into tracked project files.
+5. **Never reuse a secret from an old thread** or copy it into tracked project files.
 
 ## Script Interface
 
@@ -29,7 +35,7 @@ python3 <skill_dir>/scripts/request_secret.py \
   --reason "Authenticate deployment CLI against staging"
 ```
 
-- Opens the ephemeral one-time URL in the user's browser and prints the URL to `stderr` (so the user can also click it manually).
+- Uses `--mode auto` by default (`tmux` → `dialog` → `web`).
 - Prints **only the absolute file path** to `stdout`.
 - Exit codes: `0` = received, `2` = cancelled by user, `3` = timed out, `1` = error.
 
@@ -53,8 +59,10 @@ Prints JSON to `stdout`:
 
 ### Useful flags
 
-- `--url <https://...>`: Adds a helper link on the form (e.g. token generation page).
-- `--no-open`: Do not auto-open the browser (recommended for SSH/remote sessions; tell the user to open the printed localhost URL via SSH port forwarding or IDE port forwarding).
+- `--mode auto|tmux|dialog|web`: Force a specific UI mode (default `auto`).
+- `--detect`: Print which UI mode `auto` will pick in the current environment and exit.
+- `--url <https://...>`: Optional reference/sign-in URL shown in `tmux` and `web` modes.
+- `--no-open`: Do not auto-open the browser in `web` mode (useful over SSH).
 - `--timeout <sec>`: Wait timeout for submission (default `300`).
 - `--ttl <sec>`: Auto-deletion timer for the temporary directory (default `900`).
 - `--trailing-newline`: Append `\n` to saved secret file(s) if a tool strictly requires a trailing newline.

@@ -1,8 +1,8 @@
 # secure-secrets-skill
 
-Agent Skill cross-platform (**Linux, macOS e Windows**) para coletar segredos (senhas, API keys, tokens, `sudo`, credenciais de login) fora do chat e do terminal, usando uma **página web local efêmera (`127.0.0.1`)**.
+Agent Skill cross-platform (**Linux, macOS e Windows**) para coletar segredos (senhas, API keys, tokens, `sudo`, credenciais de login) **fora do chat e do histórico do terminal**, sem precisar abrir navegador no dia a dia.
 
-Inspirado no fluxo `request_secret(delivery="file")` do T3 Code, mas portável para qualquer agente de código (Claude Code, Codex, Cursor, Antigravity, etc.) e com **zero dependências externas** (apenas Python 3.8+ stdlib).
+Inspirado no fluxo `request_secret(delivery="file")` do T3 Code, portável para qualquer agente de código (Claude Code, Codex, Cursor, Antigravity, etc.) e com **zero dependências externas** (apenas Python 3.8+ stdlib).
 
 ## Instalação rápida
 
@@ -21,21 +21,30 @@ Copie `skills/secure-secrets/` para a pasta de skills do seu agente:
 - **Cursor:** `~/.cursor/skills/secure-secrets` (ou `.cursor/skills/secure-secrets` no projeto)
 - **Antigravity:** pasta de skills do usuário ou `.agent/skills/secure-secrets` no workspace
 
-## Como funciona
+## Modos de entrada (`--mode auto` por padrão)
 
-1. Quando o agente precisa de uma senha/token, ele executa `scripts/request_secret.py` em vez de pedir o valor no chat.
-2. O script sobe um servidor HTTP temporário em `127.0.0.1:<porta-aleatoria>` com URL de uso único + token CSRF, validação de `Host`/`Origin`, `CSP`, `X-Frame-Options: DENY` e `Cache-Control: no-store`.
-3. O navegador abre automaticamente (ou exibe a URL no `stderr` com `--no-open` para ambientes SSH/remotos).
-4. Ao enviar o formulário, o servidor encerra imediatamente, grava o valor em um arquivo temporário privado e imprime **apenas o caminho do arquivo** no `stdout`:
-   - **Linux:** `/dev/shm` (RAM / `tmpfs`) ou `$XDG_RUNTIME_DIR` com permissão `0600` em diretório `0700`.
-   - **macOS:** `$TMPDIR` com `0600` / `0700`.
-   - **Windows:** `%TEMP%` com ACL restrita ao usuário atual via `icacls`.
-5. O agente consome o arquivo diretamente no comando (ex.: `sudo -S -p '' <cmd> < "$SECRET_FILE"` ou `gh auth login --with-token < "$SECRET_FILE"`) e limpa imediatamente com `--cleanup` (além de um TTL automático de 15 minutos como rede de segurança).
+No modo padrão (`--mode auto`), o script escolhe automaticamente a interface mais limpa e segura disponível:
+
+1. **`tmux` (modal dentro do próprio terminal):** se o agente estiver rodando dentro do `tmux`, abre um `tmux display-popup` flutuante por cima da tela do agente, com digitação mascarada (`*`) e TTY 100% isolado — sem abrir navegador e funcionando inclusive via SSH.
+2. **`dialog` (diálogo nativo do SO):** fora do `tmux` em ambiente desktop, abre apenas a caixinha mínima nativa de senha do sistema (`zenity` / `kdialog` no Linux, `osascript` no macOS, PowerShell WinForms no Windows) — sem abrir navegador.
+3. **`web` (página web local efêmera `127.0.0.1`):** fallback automático para sessões SSH/headless sem `tmux` (ou quando chamado com `--mode web`), com URL de uso único, proteção CSRF, `CSP`, `X-Frame-Options: DENY` e `Cache-Control: no-store`.
+
+> **Dica para Claude Code 100% no terminal:** inicie sua sessão dentro do `tmux` (`tmux new -s dev`, depois `claude`) — toda solicitação de segredo abrirá como uma caixinha modal direto sobre o terminal do Claude.
+
+## Como funciona a proteção do arquivo
+
+- **Linux:** grava em `/dev/shm` (RAM / `tmpfs`) ou `$XDG_RUNTIME_DIR` com permissão `0600` em diretório `0700`.
+- **macOS:** `$TMPDIR` com `0600` / `0700`.
+- **Windows:** `%TEMP%` com ACL restrita ao usuário atual via `icacls`.
+- **Limpeza dupla:** `--cleanup <path>` sobrescreve o arquivo com zeros e apaga imediatamente; um worker desacoplado também remove automaticamente após `--ttl` segundos (padrão: 15 min).
 
 ## Teste manual
 
 ```bash
-# Campo único
+# Ver qual modo será escolhido no seu ambiente atual
+python3 skills/secure-secrets/scripts/request_secret.py --detect
+
+# Campo único (modo automático: tmux -> dialog -> web)
 SECRET_FILE="$(python3 skills/secure-secrets/scripts/request_secret.py --label 'API Token' --reason 'Teste local')"
 echo "Salvo em: $SECRET_FILE"
 python3 skills/secure-secrets/scripts/request_secret.py --cleanup "$SECRET_FILE"
@@ -51,6 +60,8 @@ python3 skills/secure-secrets/scripts/request_secret.py \
 ## Requisitos
 
 - Python 3.8+ (sem pacotes externos).
+- Opcional para modal no terminal: `tmux` (Linux/macOS/WSL).
+- Opcional para diálogo nativo no Linux: `zenity` ou `kdialog`.
 
 ## Licença
 
