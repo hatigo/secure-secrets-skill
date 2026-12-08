@@ -1,6 +1,6 @@
 ---
 name: secure-secrets
-description: Collect and use sensitive credentials (passwords, API keys, tokens, PINs, sudo passwords, login pairs) without exposing them in chat transcripts or terminal commands. Automatically picks the cleanest local prompt outside the agent context: floating terminal modal via tmux display-popup, native OS password dialog (Linux/macOS/Windows), or ephemeral one-time localhost web form. Saves secrets to a private temporary file and prints only the file path. Use whenever a task requires a secret that only the user has.
+description: "Collect and use sensitive credentials (passwords, API keys, tokens, PINs, sudo passwords, login pairs) without exposing them in chat transcripts or terminal commands. Automatically picks the cleanest local prompt outside the agent context (floating terminal modal via tmux display-popup, native OS password dialog on Linux/macOS/Windows, or ephemeral one-time localhost web form), saves secrets to a private temporary file, and prints only the file path. Use whenever a task requires a secret that only the user has."
 ---
 
 # Secure Secrets (Terminal Modal, Native Dialog & Ephemeral Web Collector)
