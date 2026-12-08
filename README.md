@@ -23,7 +23,7 @@ Copie `skills/secure-secrets/` para a pasta de skills do seu agente:
 
 1. **`tmux` (modal dark no próprio terminal):** quando o agente roda dentro do `tmux` (Linux, macOS ou WSL), abre um `tmux display-popup` escuro e arredondado por cima do terminal, com entrada mascarada (`•`) e TTY isolado — sem abrir navegador, funcionando inclusive via SSH.
 2. **`dialog` (diálogo nativo do SO):** fora do `tmux` no desktop, abre uma janela mínima de senha sem abrir navegador:
-   - **Linux:** `zenity` (tema dark) ou `kdialog`
+   - **Linux:** modal dark nativo em GTK4/Libadwaita (com fallback para `zenity` ou `kdialog`)
    - **macOS:** diálogo nativo via `osascript`
    - **Windows:** modal dark em PowerShell WinForms (com barra de título escura e botão Mostrar/Ocultar)
 3. **`web` (página local dark `127.0.0.1`):** fallback automático para ambientes SSH/headless sem `tmux` (ou via `--mode web`), com URL de uso único, proteção CSRF, `CSP` e `Cache-Control: no-store`.

@@ -12,7 +12,7 @@ Use this skill whenever a task needs a password, API key, token, PIN, pairing co
 | Environment | Automatic UI (`--mode auto`) | Notes |
 |---|---|---|
 | Linux / macOS / WSL inside `tmux` | `tmux` floating modal | Renders inside the current terminal with masked `•` input; works over SSH |
-| Linux desktop (X11 / Wayland) | `dialog` (`zenity` dark / `kdialog`) | Minimal OS password dialog, no browser |
+| Linux desktop (X11 / Wayland) | `dialog` (GTK4/Libadwaita dark → `zenity`/`kdialog`) | Minimal forced-dark OS dialog, no browser |
 | macOS desktop | `dialog` (`osascript`) | Native macOS password dialog, no browser |
 | Windows desktop | `dialog` (PowerShell dark WinForms) | Native dark modal with Show/Hide toggle, no browser |
 | Headless / SSH without `tmux` | `web` (`127.0.0.1` one-time dark form) | Prints URL to `stderr` for local/port-forwarded access |

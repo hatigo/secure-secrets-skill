@@ -262,9 +262,25 @@ def _has_linux_gui() -> bool:
     return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
+def _has_python_gtk() -> bool:
+    try:
+        import gi  # type: ignore[import-not-found]
+        for ver in ("4.0", "3.0"):
+            try:
+                gi.require_version("Gtk", ver)
+                return True
+            except ValueError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
 def _detect_linux_dialog_backend() -> str | None:
     if not _has_linux_gui():
         return None
+    if _has_python_gtk():
+        return "gtk"
     if shutil.which("zenity"):
         return "zenity"
     if shutil.which("kdialog"):
@@ -520,8 +536,368 @@ def collect_via_tmux(
 
 
 # ---------------------------------------------------------------------------
-# Mode 2: Native OS Dialog (Linux zenity/kdialog, macOS osascript, Windows WinForms)
+# Mode 2: Native OS Dialog (Linux GTK4/Adw dark -> zenity/kdialog, macOS, Windows)
 # ---------------------------------------------------------------------------
+
+def _run_gtk4_dark_dialog(spec: dict[str, Any]) -> int:
+    """Render a minimal forced-dark GTK4 (+ Libadwaita when available) dialog."""
+    import gi  # type: ignore[import-not-found]
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk  # type: ignore[import-not-found]
+
+    has_adw = False
+    Adw = None
+    try:
+        gi.require_version("Adw", "1")
+        from gi.repository import Adw as _Adw  # type: ignore[import-not-found]
+        Adw = _Adw
+        has_adw = True
+    except Exception:
+        pass
+
+    title = spec["title"]
+    reason = spec.get("reason", "")
+    fields = spec["fields"]
+    timeout = int(spec.get("timeout", 300))
+
+    css = b"""
+    window, .secret-window {
+      background-color: #0d1117;
+      color: #f0f6fc;
+    }
+    headerbar {
+      background-color: #0d1117;
+      box-shadow: none;
+      border-bottom: none;
+      min-height: 28px;
+    }
+    .secret-title {
+      font-size: 18px;
+      font-weight: 700;
+      color: #f0f6fc;
+    }
+    .secret-reason {
+      font-size: 13px;
+      color: #8b949e;
+    }
+    .secret-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #c9d1d9;
+    }
+    entry, passwordentry {
+      background-color: #161b22;
+      color: #f0f6fc;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 6px 10px;
+      min-height: 36px;
+      caret-color: #58a6ff;
+    }
+    entry:focus-within, passwordentry:focus-within {
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+    }
+    .secret-error {
+      font-size: 12px;
+      color: #f85149;
+    }
+    button.secret-cancel {
+      background-color: #161b22;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 10px;
+      padding: 8px 16px;
+      font-weight: 500;
+    }
+    button.secret-cancel:hover {
+      background-color: #21262d;
+      color: #f0f6fc;
+    }
+    button.secret-submit {
+      background-color: #2563eb;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 8px 18px;
+      font-weight: 600;
+    }
+    button.secret-submit:hover {
+      background-color: #3b82f6;
+    }
+    """
+
+    state: dict[str, Any] = {"code": 2, "values": None}
+    app_id = f"io.github.hatigo.SecureSecret.p{os.getpid()}"
+    flags = Gio.ApplicationFlags.NON_UNIQUE
+    app = Adw.Application(application_id=app_id, flags=flags) if has_adw else Gtk.Application(application_id=app_id, flags=flags)
+
+    def on_activate(application: Any) -> None:
+        if has_adw and Adw is not None:
+            Adw.StyleManager.get_default().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+        else:
+            settings = Gtk.Settings.get_default()
+            if settings is not None:
+                try:
+                    settings.set_property("gtk-interface-color-scheme", 2)  # DARK in GTK 4.20+
+                except Exception:
+                    try:
+                        settings.set_property("gtk-application-prefer-dark-theme", True)
+                    except Exception:
+                        pass
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(css)
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+        win = Adw.ApplicationWindow(application=application) if has_adw else Gtk.ApplicationWindow(application=application)
+        win.set_title(title)
+        win.set_default_size(430, -1)
+        win.set_resizable(False)
+        win.add_css_class("secret-window")
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        header = Adw.HeaderBar() if has_adw else Gtk.HeaderBar()
+        if hasattr(header, "set_show_title"):
+            header.set_show_title(False)
+        else:
+            header.set_title_widget(Gtk.Box())
+        root.append(header)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        content.set_margin_top(4)
+        content.set_margin_bottom(22)
+        content.set_margin_start(24)
+        content.set_margin_end(24)
+
+        title_lbl = Gtk.Label(label=f"🔒  {title}")
+        title_lbl.set_xalign(0.0)
+        title_lbl.set_wrap(True)
+        title_lbl.add_css_class("secret-title")
+        content.append(title_lbl)
+
+        if reason:
+            reason_lbl = Gtk.Label(label=reason)
+            reason_lbl.set_xalign(0.0)
+            reason_lbl.set_wrap(True)
+            reason_lbl.set_max_width_chars(48)
+            reason_lbl.add_css_class("secret-reason")
+            content.append(reason_lbl)
+
+        err_lbl = Gtk.Label(label="")
+        err_lbl.set_xalign(0.0)
+        err_lbl.add_css_class("secret-error")
+        err_lbl.set_visible(False)
+
+        entries: list[tuple[dict[str, Any], Any]] = []
+        for field in fields:
+            field_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            lbl = Gtk.Label(label=field["label"])
+            lbl.set_xalign(0.0)
+            lbl.add_css_class("secret-label")
+            field_box.append(lbl)
+
+            if field["secret"]:
+                entry = Gtk.PasswordEntry()
+                entry.set_show_peek_icon(True)
+            else:
+                entry = Gtk.Entry()
+            entry.set_hexpand(True)
+            field_box.append(entry)
+            content.append(field_box)
+            entries.append((field, entry))
+
+        content.append(err_lbl)
+
+        def do_submit(*_args: Any) -> None:
+            collected: dict[str, str] = {}
+            for field, entry in entries:
+                val = entry.get_text()
+                if not val:
+                    err_lbl.set_text(f"Preencha '{field['label']}'.")
+                    err_lbl.set_visible(True)
+                    entry.grab_focus()
+                    return
+                collected[field["name"]] = val
+            state["code"] = 0
+            state["values"] = collected
+            win.close()
+
+        def do_cancel(*_args: Any) -> None:
+            state["code"] = 2
+            win.close()
+
+        for idx, (_field, entry) in enumerate(entries):
+            if idx < len(entries) - 1:
+                next_entry = entries[idx + 1][1]
+                entry.connect("activate", lambda _w, nxt=next_entry: nxt.grab_focus())
+            else:
+                entry.connect("activate", do_submit)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        actions.set_halign(Gtk.Align.END)
+        actions.set_margin_top(6)
+
+        btn_cancel = Gtk.Button(label="Cancelar")
+        btn_cancel.add_css_class("secret-cancel")
+        btn_cancel.connect("clicked", do_cancel)
+        actions.append(btn_cancel)
+
+        btn_ok = Gtk.Button(label="Enviar")
+        btn_ok.add_css_class("secret-submit")
+        btn_ok.connect("clicked", do_submit)
+        actions.append(btn_ok)
+
+        content.append(actions)
+        root.append(content)
+
+        if has_adw:
+            win.set_content(root)
+        else:
+            win.set_child(root)
+
+        key_ctrl = Gtk.EventControllerKey()
+
+        def on_key(_ctrl: Any, keyval: int, _keycode: int, _mod: Any) -> bool:
+            if keyval == Gdk.KEY_Escape:
+                do_cancel()
+                return True
+            return False
+
+        key_ctrl.connect("key-pressed", on_key)
+        win.add_controller(key_ctrl)
+
+        if timeout > 0:
+            def on_timeout() -> bool:
+                state["code"] = 3
+                win.close()
+                return False
+
+            GLib.timeout_add_seconds(timeout, on_timeout)
+
+        win.present()
+        if entries:
+            entries[0][1].grab_focus()
+
+    app.connect("activate", on_activate)
+    app.run(None)
+
+    if state["code"] == 0 and state["values"] is not None:
+        sys.stdout.write(json.dumps(state["values"]))
+        sys.stdout.flush()
+    return int(state["code"])
+
+
+def _run_gtk3_dark_dialog(spec: dict[str, Any]) -> int:
+    """Fallback dark dialog for Linux systems with GTK3 PyGObject only."""
+    import gi  # type: ignore[import-not-found]
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk  # type: ignore[import-not-found]
+
+    settings = Gtk.Settings.get_default()
+    if settings is not None:
+        settings.set_property("gtk-application-prefer-dark-theme", True)
+
+    css = b"""
+    window { background-color: #0d1117; color: #f0f6fc; }
+    entry { background-color: #161b22; color: #f0f6fc; border: 1px solid #30363d; border-radius: 8px; padding: 6px 10px; }
+    """
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css)
+    screen = Gdk.Screen.get_default()
+    if screen is not None:
+        Gtk.StyleContext.add_provider_for_screen(
+            screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    title = spec["title"]
+    reason = spec.get("reason", "")
+    fields = spec["fields"]
+    timeout = int(spec.get("timeout", 300))
+
+    dialog = Gtk.Dialog(title=title)
+    dialog.set_default_size(420, -1)
+    dialog.set_resizable(False)
+    dialog.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    ok_btn = dialog.add_button("Enviar", Gtk.ResponseType.OK)
+    ok_btn.get_style_context().add_class("suggested-action")
+    dialog.set_default_response(Gtk.ResponseType.OK)
+
+    area = dialog.get_content_area()
+    area.set_spacing(10)
+    area.set_border_width(18)
+
+    if reason:
+        lbl = Gtk.Label(label=reason)
+        lbl.set_xalign(0.0)
+        lbl.set_line_wrap(True)
+        area.add(lbl)
+
+    entries: list[tuple[dict[str, Any], Any]] = []
+    for field in fields:
+        lbl = Gtk.Label(label=field["label"])
+        lbl.set_xalign(0.0)
+        area.add(lbl)
+        entry = Gtk.Entry()
+        entry.set_visibility(not field["secret"])
+        entry.set_activates_default(True)
+        area.add(entry)
+        entries.append((field, entry))
+
+    timed_out = {"flag": False}
+    if timeout > 0:
+        def on_timeout() -> bool:
+            timed_out["flag"] = True
+            dialog.response(Gtk.ResponseType.CANCEL)
+            return False
+        GLib.timeout_add_seconds(timeout, on_timeout)
+
+    dialog.show_all()
+    if entries:
+        entries[0][1].grab_focus()
+
+    resp = dialog.run()
+    values: dict[str, str] = {}
+    if resp == Gtk.ResponseType.OK:
+        for field, entry in entries:
+            val = entry.get_text()
+            if not val:
+                dialog.destroy()
+                return 2
+            values[field["name"]] = val
+        dialog.destroy()
+        sys.stdout.write(json.dumps(values))
+        sys.stdout.flush()
+        return 0
+
+    dialog.destroy()
+    return 3 if timed_out["flag"] else 2
+
+
+def run_gtk_dialog_worker() -> int:
+    """Entry point for the isolated dark GTK dialog subprocess."""
+    try:
+        spec = json.loads(sys.stdin.read())
+    except Exception:
+        return 1
+
+    try:
+        return _run_gtk4_dark_dialog(spec)
+    except Exception:
+        pass
+    try:
+        return _run_gtk3_dark_dialog(spec)
+    except Exception:
+        return 4
+
 
 def _collect_dialog_linux(
     *,
@@ -530,11 +906,45 @@ def _collect_dialog_linux(
     fields: list[dict[str, Any]],
     timeout: int,
 ) -> tuple[str, dict[str, str]]:
-    backend = _detect_linux_dialog_backend()
-    if not backend:
+    if not _has_linux_gui():
         return ("unavailable", {})
 
     timeout_arg = timeout if timeout > 0 else None
+
+    # 1. Preferred: forced-dark GTK4/Libadwaita (or GTK3) modal
+    if _has_python_gtk():
+        spec_json = json.dumps({
+            "title": title,
+            "reason": reason,
+            "fields": fields,
+            "timeout": timeout,
+        })
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--_gtk-dialog"],
+                input=spec_json,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=(timeout + 5) if timeout > 0 else None,
+            )
+            if proc.returncode == 0:
+                parsed = json.loads(proc.stdout)
+                return ("ok", {k: str(v) for k, v in parsed.items()})
+            if proc.returncode == 2:
+                return ("cancelled", {})
+            if proc.returncode == 3:
+                return ("timeout", {})
+            # returncode 4 or unexpected error: fall through to zenity/kdialog
+        except subprocess.TimeoutExpired:
+            return ("timeout", {})
+        except Exception:
+            pass
+
+    backend = "zenity" if shutil.which("zenity") else ("kdialog" if shutil.which("kdialog") else None)
+    if not backend:
+        return ("unavailable", {})
+
     env = os.environ.copy()
     env["GTK_THEME"] = "Adwaita:dark"
 
@@ -1569,6 +1979,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIR",
         help=argparse.SUPPRESS,
     )
+    parser.add_argument(
+        "--_gtk-dialog",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     return parser
 
 
@@ -1582,6 +1997,9 @@ def main() -> int:
 
     if args._tmux_prompt:
         return run_tmux_prompt_worker(args._tmux_prompt)
+
+    if args._gtk_dialog:
+        return run_gtk_dialog_worker()
 
     if args.detect:
         print(choose_mode("auto"))
