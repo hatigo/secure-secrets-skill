@@ -19,6 +19,14 @@ Copie `skills/secure-secrets/` para a pasta de skills do seu agente:
 - **Cursor:** `~/.cursor/skills/secure-secrets` (Windows: `%USERPROFILE%\.cursor\skills\secure-secrets`)
 - **Projeto local:** `.claude/skills/secure-secrets` ou `.agents/skills/secure-secrets`
 
+### Deixar sempre ativo por padrão no Claude Code (recomendado)
+
+Skills são carregadas sob demanda. Para garantir que o Claude Code **sempre** use a `secure-secrets` automaticamente (inclusive em `sudo`, `401`, `docker login`, tokens, etc.), adicione uma regra curta em `~/.claude/rules/secure-secrets.md` (ou `~/.claude/CLAUDE.md`):
+
+```markdown
+- Whenever a task needs a password, API key, token, PIN, passphrase, `sudo` password, or login credential not already in the environment, ALWAYS invoke the `secure-secrets` skill instead of asking for the value in chat or handing off the command.
+```
+
 ## Modos de entrada (`--mode auto` por padrão)
 
 1. **`tmux` (modal dark no próprio terminal):** quando o agente roda dentro do `tmux` (Linux, macOS ou WSL), abre um `tmux display-popup` escuro e arredondado por cima do terminal, com entrada mascarada (`•`) e TTY isolado — sem abrir navegador, funcionando inclusive via SSH.

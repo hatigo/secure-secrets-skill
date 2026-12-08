@@ -1,6 +1,6 @@
 ---
 name: secure-secrets
-description: "Collect and use passwords, API keys, tokens, PINs, sudo passwords, and login credentials on Linux, macOS, and Windows without exposing them in chat transcripts or terminal commands. Opens a minimal dark local prompt outside the agent context (tmux terminal modal, native OS dialog, or ephemeral localhost web form), writes values to a private temporary file, and prints only the file path. Use whenever a task needs a secret that only the user has."
+description: "ALWAYS use this skill instead of asking in chat or handing off commands whenever a task needs a password, API key, access token, bearer token, PIN, passphrase, sudo password, or login credentials not already present in the environment (including sudo prompts, 401/403 authentication errors, gh auth, docker login, npm publish, ssh/openssl passphrases, database passwords, or missing secret env vars). Works on Linux, macOS, and Windows via a minimal dark local prompt outside chat/terminal history, returning only a private temporary file path."
 ---
 
 # Secure Secrets (Linux, macOS & Windows)
