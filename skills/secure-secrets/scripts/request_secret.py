@@ -7,9 +7,9 @@ Linux when available), and prints ONLY the file path(s) to stdout.
 
 Collection modes (--mode):
   auto   (default) tmux popup -> native OS dialog -> ephemeral localhost web form
-  tmux   floating modal inside the current terminal via `tmux display-popup`
-  dialog native OS password dialog (zenity/kdialog, macOS osascript, Windows WinForms)
-  web    ephemeral one-time localhost web form (127.0.0.1)
+  tmux   floating dark modal inside the current terminal via `tmux display-popup`
+  dialog native OS password dialog (Linux zenity/kdialog, macOS osascript, Windows WinForms)
+  web    ephemeral one-time dark localhost web form (127.0.0.1)
 """
 
 from __future__ import annotations
@@ -71,15 +71,6 @@ def _base_temp_dir() -> Path:
             if str(candidate) and candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK):
                 return candidate
     return Path(tempfile.gettempdir())
-
-
-def _storage_badge() -> str:
-    """Short human-friendly badge describing where secrets are stored."""
-    if IS_LINUX and str(_base_temp_dir()) in ("/dev/shm", os.environ.get("XDG_RUNTIME_DIR", "")):
-        return "RAM tmpfs • 0600"
-    if IS_WINDOWS:
-        return "User ACL • Temp"
-    return "Private • 0600"
 
 
 def _restrict_windows_acl(path: Path) -> None:
@@ -305,7 +296,7 @@ def choose_mode(requested: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Mode 1: tmux display-popup (polished floating terminal modal)
+# Mode 1: tmux display-popup (minimal dark floating terminal modal)
 # ---------------------------------------------------------------------------
 
 def _read_masked_tty(prompt: str, mask_char: str = "•") -> str:
@@ -367,7 +358,7 @@ def _read_masked_tty(prompt: str, mask_char: str = "•") -> str:
 
 
 def run_tmux_prompt_worker(secret_dir_str: str) -> int:
-    """Run inside `tmux display-popup` with a clean, styled TUI prompt."""
+    """Run inside `tmux display-popup` with a minimal dark TUI prompt."""
     secret_dir = Path(secret_dir_str).resolve()
     spec_path = secret_dir / "_spec.json"
 
@@ -384,38 +375,29 @@ def run_tmux_prompt_worker(secret_dir_str: str) -> int:
     fields = spec["fields"]
     trailing_newline = bool(spec.get("trailing_newline", False))
     helper_url = spec.get("helper_url")
-    ttl_seconds = int(spec.get("ttl", 900))
 
-    cols = shutil.get_terminal_size(fallback=(66, 16)).columns
-    inner_w = max(36, min(cols - 4, 64))
+    cols = shutil.get_terminal_size(fallback=(64, 14)).columns
+    inner_w = max(36, min(cols - 4, 62))
 
     bold = "\033[1m"
-    dim = "\033[2m"
-    cyan = "\033[38;5;75m"
-    green = "\033[38;5;78m"
-    amber = "\033[38;5;214m"
-    slate = "\033[38;5;244m"
-    white = "\033[97m"
-    pill_bg = "\033[48;5;23m\033[38;5;121m"
+    fg_title = "\033[38;2;240;246;252m"
+    fg_muted = "\033[38;2;139;148;158m"
+    fg_rule = "\033[38;2;48;54;61m"
+    fg_accent = "\033[38;2;88;166;255m"
+    fg_ok = "\033[38;2;63;185;80m"
+    fg_warn = "\033[38;2;210;153;34m"
     reset = "\033[0m"
 
-    ttl_text = (
-        f"TTL {ttl_seconds // 60}m"
-        if ttl_seconds >= 60
-        else (f"TTL {ttl_seconds}s" if ttl_seconds > 0 else "No TTL")
-    )
-    badge = f" {_storage_badge()} • {ttl_text} "
     rule = "─" * inner_w
 
     print()
-    print(f"  {cyan}{bold}🔒 {title}{reset}")
-    print(f"  {pill_bg}{badge}{reset}")
-    print()
-    for line in textwrap.wrap(reason, width=inner_w):
-        print(f"  {white}{line}{reset}")
+    print(f"  {fg_accent}{bold}🔒{reset} {fg_title}{bold}{title}{reset}")
+    if reason:
+        for line in textwrap.wrap(reason, width=inner_w):
+            print(f"  {fg_muted}{line}{reset}")
     if helper_url:
-        print(f"  {cyan}↗ {helper_url}{reset}")
-    print(f"  {slate}{rule}{reset}")
+        print(f"  {fg_accent}↗ {helper_url}{reset}")
+    print(f"  {fg_rule}{rule}{reset}")
     print()
 
     values: dict[str, str] = {}
@@ -424,26 +406,26 @@ def run_tmux_prompt_worker(secret_dir_str: str) -> int:
         for idx, field in enumerate(fields, start=1):
             label = field["label"]
             is_secret = bool(field["secret"])
-            step_prefix = f"{slate}[{idx}/{total}]{reset} " if total > 1 else ""
+            step_prefix = f"{fg_muted}[{idx}/{total}]{reset} " if total > 1 else ""
             while True:
-                prompt = f"  {step_prefix}{bold}{label}{reset} {cyan}›{reset} "
+                prompt = f"  {step_prefix}{fg_title}{bold}{label}{reset} {fg_accent}›{reset} "
                 val = _read_masked_tty(prompt) if is_secret else input(prompt)
                 if val:
                     values[field["name"]] = val
                     break
-                print(f"  {amber}! Campo obrigatorio (Esc ou Ctrl+C para cancelar){reset}")
+                print(f"  {fg_warn}! Campo obrigatorio (Esc para cancelar){reset}")
 
         for field in fields:
             name = field["name"]
             write_secret_file(secret_dir, name, values[name], trailing_newline)
         write_secret_file(secret_dir, "_done", "ok", False)
 
-        print(f"\n  {green}{bold}✓ Segredo salvo fora do chat e do historico.{reset}")
-        time.sleep(0.18)
+        print(f"\n  {fg_ok}{bold}✓ Enviado{reset}")
+        time.sleep(0.15)
         return 0
     except (KeyboardInterrupt, EOFError):
-        print(f"\n  {amber}✕ Cancelado — nenhum segredo salvo.{reset}")
-        time.sleep(0.15)
+        print(f"\n  {fg_muted}Cancelado{reset}")
+        time.sleep(0.12)
         return 2
     finally:
         values.clear()
@@ -477,9 +459,8 @@ def collect_via_tmux(
     helper_url: str | None,
     trailing_newline: bool,
     timeout: int,
-    ttl: int,
 ) -> tuple[str, Path | None, dict[str, str]]:
-    """Open a styled floating `tmux display-popup` inside the current terminal."""
+    """Open a minimal dark floating `tmux display-popup` inside the current terminal."""
     if not _can_use_tmux():
         sys.stderr.write("Error: tmux mode requires running inside a tmux session.\n")
         return ("error", None, {})
@@ -491,24 +472,24 @@ def collect_via_tmux(
         "fields": fields,
         "helper_url": helper_url,
         "trailing_newline": trailing_newline,
-        "ttl": ttl,
     }
     spec_path = secret_dir / "_spec.json"
     done_path = secret_dir / "_done"
 
     try:
         write_secret_file(secret_dir, "_spec.json", json.dumps(spec), False)
-        width = 70
-        reason_lines = max(1, len(textwrap.wrap(reason, width=width - 6)))
-        height = min(24, max(12, 9 + reason_lines + len(fields) * 2 + (1 if helper_url else 0)))
+        width = 66
+        reason_lines = len(textwrap.wrap(reason, width=width - 6)) if reason else 0
+        height = min(22, max(10, 7 + reason_lines + len(fields) * 2 + (1 if helper_url else 0)))
 
         ver = _tmux_version()
         cmd = ["tmux", "display-popup", "-E", "-w", str(width), "-h", str(height)]
         if ver >= (3, 3):
             cmd.extend([
                 "-b", "rounded",
-                "-S", "fg=colour75",
-                "-T", " 🔒 Secure Secret  •  Enter envia  •  Esc cancela ",
+                "-s", "bg=#0d1117,fg=#e6edf3",
+                "-S", "bg=#0d1117,fg=#30363d",
+                "-T", " Enter envia • Esc cancela ",
             ])
         cmd.extend([sys.executable, str(Path(__file__).resolve()), "--_tmux-prompt", str(secret_dir)])
 
@@ -554,20 +535,21 @@ def _collect_dialog_linux(
         return ("unavailable", {})
 
     timeout_arg = timeout if timeout > 0 else None
-    footer_note = f"Salvo em {_storage_badge()} • Nunca entra no chat ou historico"
+    env = os.environ.copy()
+    env["GTK_THEME"] = "Adwaita:dark"
 
     if backend == "zenity":
         if len(fields) == 1:
             field = fields[0]
-            body_text = f"{reason}\n\n{field['label']}\n({footer_note})"
+            body_text = reason if reason else field["label"]
             cmd = [
                 "zenity",
                 "--entry",
                 "--modal",
-                "--width=440",
-                f"--title=🔒 {title}",
+                "--width=420",
+                f"--title={title}",
                 f"--text={body_text}",
-                "--ok-label=Enviar com seguranca",
+                "--ok-label=Enviar",
                 "--cancel-label=Cancelar",
             ]
             if field["secret"]:
@@ -581,6 +563,7 @@ def _collect_dialog_linux(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     text=True,
+                    env=env,
                     timeout=timeout_arg,
                 )
             except subprocess.TimeoutExpired:
@@ -599,11 +582,11 @@ def _collect_dialog_linux(
             "zenity",
             "--forms",
             "--modal",
-            "--width=460",
-            f"--title=🔒 {title}",
-            f"--text={reason}\n({footer_note})",
+            "--width=440",
+            f"--title={title}",
+            f"--text={reason}",
             f"--separator={sep}",
-            "--ok-label=Enviar com seguranca",
+            "--ok-label=Enviar",
             "--cancel-label=Cancelar",
         ]
         if timeout > 0:
@@ -618,6 +601,7 @@ def _collect_dialog_linux(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                env=env,
                 timeout=timeout_arg,
             )
         except subprocess.TimeoutExpired:
@@ -636,8 +620,8 @@ def _collect_dialog_linux(
     values: dict[str, str] = {}
     for field in fields:
         flag = "--password" if field["secret"] else "--inputbox"
-        prompt_text = f"{reason}\n\n{field['label']}:\n({footer_note})"
-        cmd = ["kdialog", "--title", f"🔒 {title}", flag, prompt_text]
+        prompt_text = f"{reason}\n\n{field['label']}:" if reason else f"{field['label']}:"
+        cmd = ["kdialog", "--title", title, flag, prompt_text]
         try:
             proc = subprocess.run(
                 cmd,
@@ -672,17 +656,16 @@ def _collect_dialog_macos(
     values: dict[str, str] = {}
     for field in fields:
         env = os.environ.copy()
-        env["SECRET_TITLE"] = f"🔒 {title}"
+        env["SECRET_TITLE"] = title
         env["SECRET_PROMPT"] = (
-            f"{reason}\n\n{field['label']}:\n"
-            "(Salvo em arquivo privado 0600 • Nunca entra no chat)"
+            f"{reason}\n\n{field['label']}:" if (reason and len(fields) > 1) else (reason or field["label"])
         )
         hidden = " with hidden answer" if field["secret"] else ""
         script = (
             'set dlgTitle to system attribute "SECRET_TITLE"\n'
             'set dlgPrompt to system attribute "SECRET_PROMPT"\n'
             f'set res to display dialog dlgPrompt with title dlgTitle default answer ""{hidden} '
-            'with icon note buttons {"Cancelar", "Enviar"} default button "Enviar"\n'
+            'buttons {"Cancelar", "Enviar"} default button "Enviar"\n'
             "return text returned of res"
         )
         try:
@@ -719,75 +702,113 @@ def _collect_dialog_windows(
 
     spec_json = json.dumps({"title": title, "reason": reason, "fields": fields})
     ps_script = r"""
+if (-not [Environment]::UserInteractive) { exit 3 }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+
+$dwmType = @"
+using System;
+using System.Runtime.InteropServices;
+public static class DarkTitleBar {
+  [DllImport("dwmapi.dll")]
+  private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+  public static void Enable(IntPtr hwnd) {
+    try {
+      int useDark = 1;
+      DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int));
+    } catch {}
+  }
+}
+"@
+try { Add-Type -TypeDefinition $dwmType -ErrorAction SilentlyContinue } catch {}
+
 $raw = [Console]::In.ReadToEnd()
 $spec = $raw | ConvertFrom-Json
 
+$bg = [System.Drawing.Color]::FromArgb(13, 17, 23)
+$inputBg = [System.Drawing.Color]::FromArgb(22, 27, 34)
+$border = [System.Drawing.Color]::FromArgb(48, 54, 61)
+$fg = [System.Drawing.Color]::FromArgb(240, 246, 252)
+$muted = [System.Drawing.Color]::FromArgb(139, 148, 158)
+$accent = [System.Drawing.Color]::FromArgb(37, 99, 235)
+
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Secure Secret - " + $spec.title
+$form.Text = $spec.title
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.MinimizeBox = $false
 $form.TopMost = $true
-$form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
+$form.BackColor = $bg
+$form.ForeColor = $fg
 $form.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
-$form.Width = 460
+$form.Width = 448
 
-$y = 18
+$y = 20
 $lblTitle = New-Object System.Windows.Forms.Label
 $lblTitle.Text = $spec.title
 $lblTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
-$lblTitle.ForeColor = [System.Drawing.Color]::FromArgb(15, 23, 42)
-$lblTitle.Left = 20
+$lblTitle.ForeColor = $fg
+$lblTitle.Left = 22
 $lblTitle.Top = $y
-$lblTitle.Width = 404
+$lblTitle.Width = 388
 $lblTitle.Height = 26
 $form.Controls.Add($lblTitle)
-$y += 30
+$y += 28
 
-$lblReason = New-Object System.Windows.Forms.Label
-$lblReason.Text = $spec.reason
-$lblReason.ForeColor = [System.Drawing.Color]::FromArgb(71, 85, 105)
-$lblReason.Left = 20
-$lblReason.Top = $y
-$lblReason.Width = 404
-$lblReason.Height = 38
-$form.Controls.Add($lblReason)
-$y += 44
+if ($spec.reason) {
+  $lblReason = New-Object System.Windows.Forms.Label
+  $lblReason.Text = $spec.reason
+  $lblReason.ForeColor = $muted
+  $lblReason.Left = 22
+  $lblReason.Top = $y
+  $lblReason.Width = 388
+  $lblReason.Height = 36
+  $form.Controls.Add($lblReason)
+  $y += 42
+} else {
+  $y += 8
+}
 
 $boxes = @{}
+$firstBox = $null
 foreach ($f in $spec.fields) {
   $lbl = New-Object System.Windows.Forms.Label
   $lbl.Text = $f.label
   $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-  $lbl.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
-  $lbl.Left = 20
+  $lbl.ForeColor = $fg
+  $lbl.Left = 22
   $lbl.Top = $y
-  $lbl.Width = 404
+  $lbl.Width = 388
   $lbl.Height = 20
   $form.Controls.Add($lbl)
   $y += 22
 
   $tb = New-Object System.Windows.Forms.TextBox
-  $tb.Left = 20
+  $tb.Left = 22
   $tb.Top = $y
-  $tb.Width = if ($f.secret) { 324 } else { 404 }
-  $tb.Font = New-Object System.Drawing.Font("Consolas", 10)
+  $tb.Width = if ($f.secret) { 308 } else { 388 }
+  $tb.BackColor = $inputBg
+  $tb.ForeColor = $fg
+  $tb.BorderStyle = 'FixedSingle'
+  $tb.Font = New-Object System.Drawing.Font("Consolas", 10.5)
   if ($f.secret) { $tb.UseSystemPasswordChar = $true }
   $form.Controls.Add($tb)
   $boxes[$f.name] = $tb
+  if ($null -eq $firstBox) { $firstBox = $tb }
 
   if ($f.secret) {
     $toggle = New-Object System.Windows.Forms.Button
     $toggle.Text = 'Mostrar'
-    $toggle.Left = 350
+    $toggle.Left = 336
     $toggle.Top = $y - 1
     $toggle.Width = 74
     $toggle.Height = 26
     $toggle.FlatStyle = 'Flat'
+    $toggle.BackColor = $inputBg
+    $toggle.ForeColor = $muted
+    $toggle.FlatAppearance.BorderColor = $border
     $toggle.Tag = $tb
     $toggle.Add_Click({
       param($sender, $e)
@@ -800,43 +821,41 @@ foreach ($f in $spec.fields) {
   $y += 38
 }
 
-$lblNote = New-Object System.Windows.Forms.Label
-$lblNote.Text = "Salvo em arquivo temporario privado (ACL do usuario) - nunca entra no chat."
-$lblNote.Font = New-Object System.Drawing.Font("Segoe UI", 8)
-$lblNote.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
-$lblNote.Left = 20
-$lblNote.Top = $y
-$lblNote.Width = 404
-$lblNote.Height = 20
-$form.Controls.Add($lblNote)
-$y += 28
-
+$y += 6
 $btnCancel = New-Object System.Windows.Forms.Button
 $btnCancel.Text = 'Cancelar'
-$btnCancel.Left = 236
+$btnCancel.Left = 222
 $btnCancel.Top = $y
-$btnCancel.Width = 86
+$btnCancel.Width = 88
 $btnCancel.Height = 32
 $btnCancel.FlatStyle = 'Flat'
+$btnCancel.BackColor = $inputBg
+$btnCancel.ForeColor = $fg
+$btnCancel.FlatAppearance.BorderColor = $border
 $btnCancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
 $form.CancelButton = $btnCancel
 $form.Controls.Add($btnCancel)
 
 $btnOk = New-Object System.Windows.Forms.Button
 $btnOk.Text = 'Enviar'
-$btnOk.Left = 330
+$btnOk.Left = 318
 $btnOk.Top = $y
-$btnOk.Width = 94
+$btnOk.Width = 92
 $btnOk.Height = 32
 $btnOk.FlatStyle = 'Flat'
-$btnOk.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
+$btnOk.BackColor = $accent
 $btnOk.ForeColor = [System.Drawing.Color]::White
+$btnOk.FlatAppearance.BorderSize = 0
 $btnOk.DialogResult = [System.Windows.Forms.DialogResult]::OK
 $form.AcceptButton = $btnOk
 $form.Controls.Add($btnOk)
 
 $form.Height = $y + 84
-$form.Add_Shown({ $form.Activate() })
+$form.Add_Shown({
+  try { [DarkTitleBar]::Enable($form.Handle) } catch {}
+  $form.Activate()
+  if ($null -ne $firstBox) { $firstBox.Focus() }
+})
 
 if ($form.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
   exit 2
@@ -864,6 +883,8 @@ foreach ($f in $spec.fields) {
     except OSError:
         return ("unavailable", {})
 
+    if proc.returncode == 3:
+        return ("unavailable", {})
     if proc.returncode != 0:
         return ("cancelled", {})
     try:
@@ -890,7 +911,7 @@ def collect_via_dialog(
 
 
 # ---------------------------------------------------------------------------
-# Mode 3: Ephemeral localhost web form (127.0.0.1)
+# Mode 3: Ephemeral localhost dark web form (127.0.0.1)
 # ---------------------------------------------------------------------------
 
 def build_form_html(
@@ -902,24 +923,20 @@ def build_form_html(
     submit_path: str,
     cancel_path: str,
     helper_url: str | None,
-    ttl_seconds: int,
 ) -> str:
-    """Render the self-contained polished HTML page for entering secret(s)."""
+    """Render a minimal dark HTML page for entering secret(s)."""
     safe_title = html.escape(title)
     safe_reason = html.escape(reason)
-    ttl_label = (
-        f"Auto-apaga em {ttl_seconds // 60} min"
-        if ttl_seconds >= 60
-        else (f"Auto-apaga em {ttl_seconds}s" if ttl_seconds > 0 else "Sem auto-expiracao")
-    )
 
     helper_html = ""
     if helper_url and helper_url.startswith(("http://", "https://")):
         safe_url = html.escape(helper_url, quote=True)
         helper_html = (
             f'<p class="helper"><a href="{safe_url}" target="_blank" '
-            f'rel="noopener noreferrer">Abrir pagina de referencia / login &nearr;</a></p>'
+            f'rel="noopener noreferrer">Abrir link &nearr;</a></p>'
         )
+
+    reason_html = f'<p class="reason">{safe_reason}</p>' if reason else ""
 
     field_blocks: list[str] = []
     for idx, field in enumerate(fields):
@@ -962,36 +979,18 @@ def build_form_html(
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{safe_title} — Secure Secret</title>
+  <title>{safe_title}</title>
   <style>
     :root {{
-      color-scheme: light dark;
-      --bg: #f1f5f9;
-      --card: #ffffff;
-      --fg: #0f172a;
-      --muted: #64748b;
-      --border: #e2e8f0;
-      --input-bg: #f8fafc;
-      --accent: #2563eb;
-      --accent-hover: #1d4ed8;
-      --badge-bg: #ecfdf5;
-      --badge-fg: #047857;
-      --badge-border: #a7f3d0;
-    }}
-    @media (prefers-color-scheme: dark) {{
-      :root {{
-        --bg: #0b0f17;
-        --card: #131924;
-        --fg: #f8fafc;
-        --muted: #94a3b8;
-        --border: #263142;
-        --input-bg: #0d121b;
-        --accent: #3b82f6;
-        --accent-hover: #2563eb;
-        --badge-bg: rgba(16, 185, 129, 0.12);
-        --badge-fg: #34d399;
-        --badge-border: rgba(52, 211, 153, 0.25);
-      }}
+      color-scheme: dark;
+      --bg: #090d14;
+      --card: #111722;
+      --fg: #f0f6fc;
+      --muted: #8b949e;
+      --border: #212936;
+      --input-bg: #0b1018;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
     }}
     * {{ box-sizing: border-box; }}
     body {{
@@ -1006,53 +1005,40 @@ def build_form_html(
     }}
     .card {{
       width: 100%;
-      max-width: 452px;
+      max-width: 432px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 16px;
-      padding: 28px;
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.18);
+      padding: 26px;
+      box-shadow: 0 24px 50px rgba(0, 0, 0, 0.45);
     }}
     .header {{
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 10px;
     }}
     .icon {{
-      width: 40px;
-      height: 40px;
-      border-radius: 11px;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
       display: grid;
       place-items: center;
       background: rgba(59, 130, 246, 0.14);
       color: var(--accent);
       flex-shrink: 0;
     }}
-    .badge {{
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--badge-bg);
-      color: var(--badge-fg);
-      border: 1px solid var(--badge-border);
-      margin-bottom: 14px;
-    }}
-    h1 {{ margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -0.01em; }}
-    .reason {{ margin: 0 0 20px 0; font-size: 14px; color: var(--muted); line-height: 1.55; }}
-    .helper {{ margin: -10px 0 18px 0; font-size: 13px; }}
-    .helper a {{ color: var(--accent); text-decoration: none; font-weight: 500; }}
+    h1 {{ margin: 0; font-size: 18px; line-height: 1.3; letter-spacing: -0.01em; }}
+    .reason {{ margin: 0 0 18px 0; font-size: 13.5px; color: var(--muted); line-height: 1.5; }}
+    .helper {{ margin: -10px 0 16px 0; font-size: 13px; }}
+    .helper a {{ color: var(--accent); text-decoration: none; }}
     .helper a:hover {{ text-decoration: underline; }}
-    .field {{ margin-bottom: 16px; }}
-    label {{ display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }}
+    .field {{ margin-bottom: 15px; }}
+    label {{ display: block; font-size: 12.5px; font-weight: 600; color: #c9d1d9; margin-bottom: 6px; }}
     .input-row {{ display: flex; gap: 8px; }}
     input {{
       flex: 1;
-      padding: 11px 13px;
+      padding: 10px 12px;
       font-size: 14px;
       border-radius: 10px;
       border: 1px solid var(--border);
@@ -1064,23 +1050,22 @@ def build_form_html(
     input:focus {{
       outline: none;
       border-color: var(--accent);
-      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
     }}
     .toggle {{
-      padding: 0 13px;
+      padding: 0 12px;
       font-size: 12px;
-      font-weight: 500;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: transparent;
+      background: var(--input-bg);
       color: var(--muted);
       cursor: pointer;
     }}
-    .toggle:hover {{ color: var(--fg); border-color: var(--muted); }}
-    .actions {{ display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }}
+    .toggle:hover {{ color: var(--fg); border-color: #3b4656; }}
+    .actions {{ display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }}
     button.primary {{
-      padding: 10px 18px;
-      font-size: 14px;
+      padding: 9px 18px;
+      font-size: 13.5px;
       font-weight: 600;
       border-radius: 10px;
       border: none;
@@ -1090,52 +1075,41 @@ def build_form_html(
     }}
     button.primary:hover {{ background: var(--accent-hover); }}
     button.secondary {{
-      padding: 10px 14px;
-      font-size: 14px;
+      padding: 9px 14px;
+      font-size: 13.5px;
       border-radius: 10px;
       border: 1px solid var(--border);
       background: transparent;
-      color: var(--fg);
+      color: var(--muted);
       cursor: pointer;
     }}
-    .footer {{
-      margin-top: 18px;
-      font-size: 12px;
-      color: var(--muted);
-      border-top: 1px solid var(--border);
-      padding-top: 14px;
-      line-height: 1.45;
-    }}
+    button.secondary:hover {{ color: var(--fg); }}
   </style>
 </head>
 <body>
   <main class="card">
-    <div class="badge">Localhost &bull; Uso unico &bull; {html.escape(_storage_badge())} &bull; {html.escape(ttl_label)}</div>
     <div class="header">
       <div class="icon" aria-hidden="true">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
           <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
         </svg>
       </div>
       <h1>{safe_title}</h1>
     </div>
-    <p class="reason">{safe_reason}</p>
+    {reason_html}
     {helper_html}
     <form id="secret-form" method="POST" action="{html.escape(submit_path, quote=True)}" autocomplete="off">
       <input type="hidden" name="_csrf" value="{html.escape(csrf_token, quote=True)}" />
       {fields_html}
       <div class="actions">
         <button type="button" class="secondary" id="cancel-btn">Cancelar</button>
-        <button type="submit" class="primary">Enviar com seguranca</button>
+        <button type="submit" class="primary">Enviar</button>
       </div>
     </form>
     <form id="cancel-form" method="POST" action="{html.escape(cancel_path, quote=True)}">
       <input type="hidden" name="_csrf" value="{html.escape(csrf_token, quote=True)}" />
     </form>
-    <p class="footer">
-      O valor vai apenas para um arquivo temporario privado local (nunca para o chat ou historico). Pressione <strong>Enter</strong> para enviar ou <strong>Esc</strong> para cancelar.
-    </p>
   </main>
   <script>
     document.querySelectorAll(".toggle").forEach(function (btn) {{
@@ -1161,8 +1135,8 @@ def build_form_html(
 
 
 def build_result_html(title: str, message: str, ok: bool = True) -> str:
-    """Render a minimal polished confirmation/cancellation page."""
-    color = "#10b981" if ok else "#f59e0b"
+    """Render a minimal dark confirmation/cancellation page."""
+    color = "#3fb950" if ok else "#d29922"
     icon = (
         '<polyline points="20 6 9 17 4 12"></polyline>'
         if ok
@@ -1175,20 +1149,22 @@ def build_result_html(title: str, message: str, ok: bool = True) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{html.escape(title)}</title>
   <style>
-    :root {{ color-scheme: light dark; }}
+    :root {{ color-scheme: dark; }}
     body {{
       margin: 0;
       min-height: 100vh;
       display: grid;
       place-items: center;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      background: #090d14;
+      color: #f0f6fc;
       padding: 24px;
       text-align: center;
     }}
-    .wrap {{ max-width: 380px; }}
+    .wrap {{ max-width: 360px; }}
     .circle {{
-      width: 52px;
-      height: 52px;
+      width: 48px;
+      height: 48px;
       border-radius: 999px;
       display: grid;
       place-items: center;
@@ -1196,14 +1172,14 @@ def build_result_html(title: str, message: str, ok: bool = True) -> str:
       background: {color}22;
       color: {color};
     }}
-    h1 {{ font-size: 20px; margin: 0 0 8px 0; }}
-    p {{ opacity: 0.75; font-size: 14px; line-height: 1.5; margin: 0; }}
+    h1 {{ font-size: 19px; margin: 0 0 6px 0; }}
+    p {{ color: #8b949e; font-size: 13.5px; line-height: 1.5; margin: 0; }}
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="circle">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">{icon}</svg>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">{icon}</svg>
     </div>
     <h1>{html.escape(title)}</h1>
     <p>{html.escape(message)}</p>
@@ -1220,7 +1196,6 @@ def collect_via_web(
     helper_url: str | None,
     port: int,
     timeout: int,
-    ttl: int,
     no_open: bool,
 ) -> tuple[str, dict[str, str]]:
     """Start the ephemeral localhost server and return collected values."""
@@ -1296,7 +1271,6 @@ def collect_via_web(
                 submit_path=form_path,
                 cancel_path=cancel_path,
                 helper_url=helper_url,
-                ttl_seconds=ttl,
             )
             self._send_html(HTTPStatus.OK, page)
 
@@ -1351,7 +1325,7 @@ def collect_via_web(
             if action == "gone":
                 self._send_html(
                     HTTPStatus.GONE,
-                    build_result_html("Ja processado", "Esta solicitacao ja foi encerrada.", ok=False),
+                    build_result_html("Ja processado", "Voce pode fechar esta aba.", ok=False),
                 )
                 return
             if action == "missing":
@@ -1359,7 +1333,7 @@ def collect_via_web(
                     HTTPStatus.BAD_REQUEST,
                     build_result_html(
                         "Campo obrigatorio",
-                        f"O campo '{missing_label}' nao pode ficar vazio. Volte e tente novamente.",
+                        f"Preencha '{missing_label}' e tente novamente.",
                         ok=False,
                     ),
                 )
@@ -1367,22 +1341,14 @@ def collect_via_web(
             if action == "cancelled":
                 self._send_html(
                     HTTPStatus.OK,
-                    build_result_html(
-                        "Solicitacao cancelada",
-                        "Nenhum segredo foi salvo. Voce ja pode fechar esta aba.",
-                        ok=False,
-                    ),
+                    build_result_html("Cancelado", "Voce pode fechar esta aba.", ok=False),
                 )
                 done_event.set()
                 return
 
             self._send_html(
                 HTTPStatus.OK,
-                build_result_html(
-                    "Segredo recebido com seguranca",
-                    "Salvo em arquivo temporario privado. Voce ja pode fechar esta aba.",
-                    ok=True,
-                ),
+                build_result_html("Enviado", "Voce pode fechar esta aba.", ok=True),
             )
             done_event.set()
 
@@ -1423,7 +1389,7 @@ def collect_via_web(
 def run_collector(args: argparse.Namespace) -> int:
     if args.field:
         fields = list(args.field)
-        title = args.label or "Credenciais solicitadas"
+        title = args.label or "Credenciais"
         multi_mode = True
     else:
         if not args.label:
@@ -1433,7 +1399,7 @@ def run_collector(args: argparse.Namespace) -> int:
         title = args.label
         multi_mode = False
 
-    reason = args.reason or "Um agente local solicitou este segredo para executar um comando."
+    reason = args.reason or ""
     mode = choose_mode(args.mode)
 
     if mode == "tmux":
@@ -1444,7 +1410,6 @@ def run_collector(args: argparse.Namespace) -> int:
             helper_url=args.url,
             trailing_newline=args.trailing_newline,
             timeout=args.timeout,
-            ttl=args.ttl,
         )
         if status == "cancelled":
             sys.stderr.write("Secret request cancelled by user.\n")
@@ -1486,7 +1451,6 @@ def run_collector(args: argparse.Namespace) -> int:
             helper_url=args.url,
             port=args.port,
             timeout=args.timeout,
-            ttl=args.ttl,
             no_open=args.no_open,
         )
 

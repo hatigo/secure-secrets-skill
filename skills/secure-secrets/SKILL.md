@@ -1,127 +1,183 @@
 ---
 name: secure-secrets
-description: "Collect and use sensitive credentials (passwords, API keys, tokens, PINs, sudo passwords, login pairs) without exposing them in chat transcripts or terminal commands. Automatically picks the cleanest local prompt outside the agent context (floating terminal modal via tmux display-popup, native OS password dialog on Linux/macOS/Windows, or ephemeral one-time localhost web form), saves secrets to a private temporary file, and prints only the file path. Use whenever a task requires a secret that only the user has."
+description: "Collect and use passwords, API keys, tokens, PINs, sudo passwords, and login credentials on Linux, macOS, and Windows without exposing them in chat transcripts or terminal commands. Opens a minimal dark local prompt outside the agent context (tmux terminal modal, native OS dialog, or ephemeral localhost web form), writes values to a private temporary file, and prints only the file path. Use whenever a task needs a secret that only the user has."
 ---
 
-# Secure Secrets (Terminal Modal, Native Dialog & Ephemeral Web Collector)
+# Secure Secrets (Linux, macOS & Windows)
 
-Use this skill whenever a task requires a password, API token, PIN, pairing code, `sudo` password, or login credentials that are not already configured in the environment.
+Use this skill whenever a task needs a password, API key, token, PIN, pairing code, `sudo` password, or login credentials that are not already configured in the environment.
 
-**Never ask the user to paste a secret into the chat.** Instead, invoke the bundled cross-platform script `scripts/request_secret.py` (resolved relative to this skill's directory). In default `--mode auto`, it selects the least intrusive secure UI available:
+**Never ask the user to paste a secret into chat.** Always run `scripts/request_secret.py` (resolved relative to this skill's directory). In default `--mode auto`, it automatically chooses the cleanest local dark UI:
 
-1. **`tmux` (in-terminal floating modal):** when running inside `tmux`, opens `tmux display-popup` directly over the terminal with masked `*` input and an isolated TTY — no browser opens.
-2. **`dialog` (native OS password prompt):** outside `tmux` on a desktop, opens a minimal native password prompt (`zenity`/`kdialog` on Linux, `osascript` on macOS, PowerShell WinForms on Windows) — no browser opens.
-3. **`web` (ephemeral `127.0.0.1` one-time form):** fallback for headless/SSH sessions without `tmux` (or whenever `--mode web` is explicitly requested).
+| Environment | Automatic UI (`--mode auto`) | Notes |
+|---|---|---|
+| Linux / macOS / WSL inside `tmux` | `tmux` floating modal | Renders inside the current terminal with masked `•` input; works over SSH |
+| Linux desktop (X11 / Wayland) | `dialog` (`zenity` dark / `kdialog`) | Minimal OS password dialog, no browser |
+| macOS desktop | `dialog` (`osascript`) | Native macOS password dialog, no browser |
+| Windows desktop | `dialog` (PowerShell dark WinForms) | Native dark modal with Show/Hide toggle, no browser |
+| Headless / SSH without `tmux` | `web` (`127.0.0.1` one-time dark form) | Prints URL to `stderr` for local/port-forwarded access |
 
-It writes each secret to a private temporary file (RAM-backed `/dev/shm` on Linux when available; `0600` on POSIX; user-only ACL via `icacls` on Windows) and prints **only the file path** to `stdout`.
+## Strict Rules
 
-## Strict Security Rules
+1. **Never ask for raw secrets in chat.** Always call `scripts/request_secret.py`.
+2. **Never read, print, or echo the secret file.** Never run `cat`, `head`, `tail`, `type`, `Get-Content` (alone), `echo`, or file-reading tools on the returned path.
+3. **Run collect + consume + cleanup in one shell block** whenever possible (`trap ... EXIT` on Bash/Zsh; `try / finally` on PowerShell) so cleanup always runs even on failure.
+4. **Prefer `stdin` or file/config flags** over command arguments so secrets stay out of `ps` / process listings.
+5. **Respect user cancellation:**
+   - Exit `0`: secret collected — proceed.
+   - Exit `2`: user cancelled — stop immediately and do not retry unasked.
+   - Exit `3`: timed out — inform the user and offer to retry.
+   - Exit `1`: error — inspect `stderr` (never leaks secrets) and report clearly.
+6. **Never copy secrets into project files, git commits, or logs.**
 
-1. **Never ask for raw secrets in chat.** Always launch `scripts/request_secret.py`.
-2. **Never inspect or print the secret file.** Never run `cat`, `head`, `tail`, `type`, `Get-Content`, `echo`, or file-reading tools on the returned path by itself.
-3. **Prefer `stdin` or file-path flags** over command substitution so the value stays out of process arguments (`ps` / command line).
-4. **Always clean up immediately after use** using `--cleanup <path>` (use `trap` in Bash/Zsh or `try / finally` in PowerShell). Files also auto-expire after `--ttl` seconds (default `900s`).
-5. **Never reuse a secret from an old thread** or copy it into tracked project files.
+## Choosing Python by OS
 
-## Script Interface
+- **Linux / macOS / WSL:** `python3 <skill_dir>/scripts/request_secret.py ...`
+- **Windows (PowerShell / CMD):** `py -3 <skill_dir>\scripts\request_secret.py ...` (or `python` if `py` is unavailable)
 
-Locate `request_secret.py` inside this skill's `scripts/` directory (`python3` on Linux/macOS, `python` or `py -3` on Windows).
+## CLI Reference
 
 ### Single secret
+Prints **only the absolute file path** to `stdout`:
 
 ```bash
 python3 <skill_dir>/scripts/request_secret.py \
   --label "API Token" \
-  --reason "Authenticate deployment CLI against staging"
+  --reason "Deploy to staging"
 ```
 
-- Uses `--mode auto` by default (`tmux` → `dialog` → `web`).
-- Prints **only the absolute file path** to `stdout`.
-- Exit codes: `0` = received, `2` = cancelled by user, `3` = timed out, `1` = error.
-
-### Multiple fields (e.g., email + password)
-
-Format: `--field "name:label[:secret|text]"` (`secret` is the default).
+### Multiple fields (`name:label[:secret|text]`)
+Prints compact JSON `{"dir": "...", "files": {"field": "/path/..."}}` to `stdout`:
 
 ```bash
 python3 <skill_dir>/scripts/request_secret.py \
   --label "Registry Login" \
-  --reason "Authenticate with private container registry" \
+  --reason "Authenticate container registry" \
   --field "username:Username:text" \
   --field "password:Password:secret"
 ```
 
-Prints JSON to `stdout`:
-
-```json
-{"dir": "/dev/shm/agent-secret-...", "files": {"username": "...", "password": "..."}}
-```
-
-### Useful flags
-
+### Flags
 - `--mode auto|tmux|dialog|web`: Force a specific UI mode (default `auto`).
-- `--detect`: Print which UI mode `auto` will pick in the current environment and exit.
-- `--url <https://...>`: Optional reference/sign-in URL shown in `tmux` and `web` modes.
-- `--no-open`: Do not auto-open the browser in `web` mode (useful over SSH).
-- `--timeout <sec>`: Wait timeout for submission (default `300`).
-- `--ttl <sec>`: Auto-deletion timer for the temporary directory (default `900`).
-- `--trailing-newline`: Append `\n` to saved secret file(s) if a tool strictly requires a trailing newline.
-- `--cleanup <path>`: Securely zero-overwrite and delete the secret file (or the whole `agent-secret-*` directory).
+- `--detect`: Print which mode `auto` will pick here and exit.
+- `--url <https://...>`: Optional helper link (e.g. token creation page) shown in `tmux`/`web`.
+- `--no-open`: Do not auto-open browser in `web` mode (use for SSH).
+- `--timeout <sec>`: Wait timeout (default `300`).
+- `--ttl <sec>`: Safety auto-delete timer if cleanup is skipped (default `900`).
+- `--trailing-newline`: Append `\n` to saved secret file(s) if required by a tool.
+- `--cleanup <path>`: Idempotently overwrite with zeros and remove a secret file or `agent-secret-*` directory.
 
-## Usage Patterns
+---
 
-### Linux / macOS (Bash / Zsh)
+## Recipes: Linux & macOS (Bash / Zsh)
 
-**1. `sudo` password (via `stdin` — safest):**
-
+### 1. `sudo` password (via `stdin` — safest)
 ```bash
-SECRET_FILE="$(python3 <skill_dir>/scripts/request_secret.py --label 'Sudo password' --reason 'Install required system package')"
-trap 'python3 <skill_dir>/scripts/request_secret.py --cleanup "$SECRET_FILE"' EXIT
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+SECRET_FILE="$(python3 "$SCRIPT" --label 'Sudo' --reason 'Install system package')" || exit $?
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_FILE"' EXIT
 sudo -S -p '' apt-get install -y jq < "$SECRET_FILE"
 ```
 
-**2. CLI supporting `--password-stdin` (e.g. Docker / GitHub CLI):**
-
+### 2. CLI accepting `--with-token` / `--password-stdin` (`gh`, `docker`, etc.)
 ```bash
-SECRET_FILE="$(python3 <skill_dir>/scripts/request_secret.py --label 'GitHub Token' --reason 'Authenticate gh CLI')"
-trap 'python3 <skill_dir>/scripts/request_secret.py --cleanup "$SECRET_FILE"' EXIT
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+SECRET_FILE="$(python3 "$SCRIPT" --label 'GitHub Token' --reason 'Authenticate gh CLI')" || exit $?
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_FILE"' EXIT
 gh auth login --with-token < "$SECRET_FILE"
 ```
 
-**3. CLI supporting a file/config argument (e.g. `curl` header via stdin/config):**
-
+### 3. `curl` Authorization header via `stdin` config (keeps token out of `ps`)
 ```bash
-SECRET_FILE="$(python3 <skill_dir>/scripts/request_secret.py --label 'Bearer Token' --reason 'Query private API')"
-trap 'python3 <skill_dir>/scripts/request_secret.py --cleanup "$SECRET_FILE"' EXIT
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+SECRET_FILE="$(python3 "$SCRIPT" --label 'API Token' --reason 'Call private API')" || exit $?
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_FILE"' EXIT
 printf 'header = "Authorization: Bearer %s"\n' "$(cat "$SECRET_FILE")" | curl -sS -K - https://api.example.com/v1/status
 ```
 
-**4. CLI that only accepts a positional argument (last resort):**
-
+### 4. Scoped environment variable for a single command (no shell history leak)
 ```bash
-SECRET_FILE="$(python3 <skill_dir>/scripts/request_secret.py --label 'ADB Pairing Code' --reason 'Pair local Android device')"
-trap 'python3 <skill_dir>/scripts/request_secret.py --cleanup "$SECRET_FILE"' EXIT
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+SECRET_FILE="$(python3 "$SCRIPT" --label 'NPM Token' --reason 'Publish package')" || exit $?
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_FILE"' EXIT
+NPM_TOKEN="$(cat "$SECRET_FILE")" npm publish
+```
+
+### 5. Multi-field login without needing `jq` (Python stdlib JSON parsing)
+```bash
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+PAYLOAD="$(python3 "$SCRIPT" --label 'Docker Login' --reason 'Push image' --field 'user:Username:text' --field 'pass:Password:secret')" || exit $?
+SECRET_DIR="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["dir"])' "$PAYLOAD")"
+USER_FILE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["files"]["user"])' "$PAYLOAD")"
+PASS_FILE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["files"]["pass"])' "$PAYLOAD")"
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_DIR"' EXIT
+docker login -u "$(cat "$USER_FILE")" --password-stdin < "$PASS_FILE"
+```
+
+### 6. Positional argument CLI (last resort only)
+```bash
+SCRIPT="<skill_dir>/scripts/request_secret.py"
+SECRET_FILE="$(python3 "$SCRIPT" --label 'ADB Pairing Code' --reason 'Pair device')" || exit $?
+trap 'python3 "$SCRIPT" --cleanup "$SECRET_FILE"' EXIT
 adb pair 192.168.1.10:37123 "$(cat "$SECRET_FILE")"
 ```
 
-### Windows (PowerShell)
+---
 
+## Recipes: Windows (PowerShell)
+
+Use `py -3` if available, otherwise `python`. Always wrap consumption in `try / finally` for guaranteed cleanup.
+
+### 1. CLI reading from `stdin` (`gh`, `docker`, etc.)
 ```powershell
-$SecretFile = python <skill_dir>\scripts\request_secret.py --label "API Token" --reason "Authenticate CLI"
-if ($LASTEXITCODE -ne 0) { throw "Secret request failed" }
+$Script = "<skill_dir>\scripts\request_secret.py"
+$SecretFile = py -3 $Script --label "GitHub Token" --reason "Authenticate gh CLI"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 try {
   Get-Content -Raw -Path $SecretFile | gh auth login --with-token
 } finally {
-  python <skill_dir>\scripts\request_secret.py --cleanup $SecretFile
+  py -3 $Script --cleanup $SecretFile
 }
 ```
 
-> **Note:** On PowerShell, always pipe `Get-Content -Raw` directly into the consuming command (`|`) rather than printing it or storing the secret in a persistent output.
-
-### Cleanup for multi-field mode
-
-Pass the returned `dir` path to `--cleanup` to securely wipe and remove every field file at once:
-
-```bash
-python3 <skill_dir>/scripts/request_secret.py --cleanup "$SECRET_DIR"
+### 2. HTTP request with Bearer token (`Invoke-RestMethod`)
+```powershell
+$Script = "<skill_dir>\scripts\request_secret.py"
+$SecretFile = py -3 $Script --label "API Token" --reason "Query private API"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+try {
+  $headers = @{ Authorization = "Bearer $(Get-Content -Raw -Path $SecretFile)" }
+  Invoke-RestMethod -Uri "https://api.example.com/v1/status" -Headers $headers
+} finally {
+  py -3 $Script --cleanup $SecretFile
+}
 ```
+
+### 3. Scoped environment variable for one command (cleared in `finally`)
+```powershell
+$Script = "<skill_dir>\scripts\request_secret.py"
+$SecretFile = py -3 $Script --label "API Key" --reason "Run deployment CLI"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+try {
+  $env:MY_API_KEY = Get-Content -Raw -Path $SecretFile
+  my-deploy-cli deploy
+} finally {
+  Remove-Item Env:MY_API_KEY -ErrorAction SilentlyContinue
+  py -3 $Script --cleanup $SecretFile
+}
+```
+
+### 4. Multi-field login (`ConvertFrom-Json`)
+```powershell
+$Script = "<skill_dir>\scripts\request_secret.py"
+$Payload = (py -3 $Script --label "Docker Login" --reason "Push image" --field "user:Username:text" --field "pass:Password:secret") | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+try {
+  $user = Get-Content -Raw -Path $Payload.files.user
+  Get-Content -Raw -Path $Payload.files.pass | docker login -u $user --password-stdin
+} finally {
+  py -3 $Script --cleanup $Payload.dir
+}
+```
+
+> **Windows Git Bash / WSL note:** In Git Bash, prefer calling `python` with Windows paths or `cygpath -w`; in WSL, follow the Linux recipes (`tmux` works inside WSL, or `--mode web` opens via localhost).
